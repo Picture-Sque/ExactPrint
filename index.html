@@ -1,0 +1,419 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>ExactPrint</title>
+    <!-- We will use Tailwind CSS for a clean, responsive, dark-mode-first design -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        /* Custom scrollbar for a more integrated dark theme */
+        ::-webkit-scrollbar {
+            width: 8px;
+        }
+        ::-webkit-scrollbar-track {
+            background: #2d3748; /* gray-800 */
+        }
+        ::-webkit-scrollbar-thumb {
+            background: #4a5568; /* gray-600 */
+            border-radius: 4px;
+        }
+        ::-webkit-scrollbar-thumb:hover {
+            background: #718096; /* gray-500 */
+        }
+
+        /* This is the core magic: styles for the print output */
+        @media print {
+            /* Hide the entire control panel when printing */
+            body > #controls {
+                display: none !important;
+            }
+
+            /* This turns the print-area into a flexible container.
+              Images will now flow left-to-right, top-to-bottom.
+            */
+            body > #print-area {
+                display: flex !important; /* Use flexbox */
+                flex-wrap: wrap;         /* Allow images to wrap to the next line */
+                align-content: flex-start; /* Start from the top-left */
+                justify-content: flex-start;
+                padding: 10mm; /* A 10mm margin for the whole page */
+                box-sizing: border-box; /* Ensure padding is calculated correctly */
+                visibility: visible !important;
+                position: absolute;
+                left: 0;
+                top: 0;
+                width: 100%;
+                height: 100%;
+            }
+            
+            /* NEW: Styles for the individual item container (label + image) */
+            .print-item {
+                display: flex !important;
+                flex-direction: column;
+                align-items: center;
+                /* Margin is now set by JS */
+            }
+
+            /* NEW: Styles for the optional label */
+            .print-label {
+                display: block !important;
+                visibility: visible !important;
+                font-family: sans-serif;
+                font-size: 10pt;
+                color: #000;
+                text-align: center;
+                margin-bottom: 2mm;
+            }
+
+            /* This styles *each* image created by the JavaScript.
+               The margin has been removed and moved to .print-item
+            */
+            #print-area img {
+                display: block !important;
+                visibility: visible !important;
+                /* JS will set width and height */
+                margin: 0; /* Margin is handled by the container */
+            }
+        }
+    </style>
+</head>
+<body class="bg-gray-900 text-gray-200 font-sans antialiased flex items-center justify-center min-h-screen p-4">
+
+    <!-- This is a new, hidden image element.
+         It just holds the source of the uploaded file
+         so the script can access it. -->
+    <img id="image-source" src="" alt="" class="hidden">
+
+    <!-- 1. The Main Control Panel -->
+    <main id="controls" class="bg-gray-800 shadow-2xl rounded-xl w-full max-w-lg p-6 md:p-8 space-y-6 border border-blue-900/50">
+        <header class="text-center">
+            <h1 class="text-3xl font-bold text-transparent bg-clip-text bg-gradient-to-r from-blue-400 to-cyan-300">
+                ExactPrint
+            </h1>
+            <p class="text-gray-400 mt-2">Print images at the precise physical size you need.</p>
+        </header>
+
+        <!-- Step 1: Upload Image -->
+        <fieldset class="border border-gray-700 rounded-lg p-4">
+            <legend class="text-lg font-medium text-blue-300 px-2">1. Upload Image</legend>
+            <input type="file" id="image-loader" accept="image/png, image/jpeg, image/jpg" 
+                   class="block w-full text-sm text-gray-400
+                          file:mr-4 file:py-2 file:px-4
+                          file:rounded-md file:border-0
+                          file:text-sm file:font-semibold
+                          file:bg-blue-600 file:text-white
+                          hover:file:bg-blue-700 cursor-pointer"/>
+        </fieldset>
+
+        <!-- Step 2: Set Output Size -->
+        <fieldset class="border border-gray-700 rounded-lg p-4 space-y-4">
+            <legend class="text-lg font-medium text-blue-300 px-2">2. Set Output Size</legend>
+            
+            <!-- This container creates the row for Width and Height -->
+            <div class="flex flex-col sm:flex-row sm:space-x-4 space-y-4 sm:space-y-0">
+                <!-- Width -->
+                <div class="flex-1 min-w-0"> <!-- Added min-w-0 to prevent flexbox overflow -->
+                    <label for="output-width" class="block text-sm font-medium text-gray-300 mb-1">Width</label>
+                    <input type="number" id="output-width" value="2" min="0" step="0.1"
+                           class="w-full bg-gray-700 border border-gray-600 rounded-md p-2 text-white focus:ring-2 focus:ring-blue-500 focus:border-blue-500">
+                </div>
+                <!-- Height -->
+                <div class="flex-1 min-w-0"> <!-- Added min-w-0 to prevent flexbox overflow -->
+                    <label for="output-height" class="block text-sm font-medium text-gray-300 mb-1">Height</label>
+                    <input type="number" id="output-height" value="2" min="0" step="0.1"
+                           class="w-full bg-gray-700 border border-gray-600 rounded-md p-2 text-white focus:ring-2 focus:ring-blue-500 focus:border-blue-500">
+                </div>
+            </div>
+
+            <!-- This is the second row for Units and Spacing -->
+            <div class="flex flex-col sm:flex-row sm:space-x-4 space-y-4 sm:space-y-0">
+                <!-- Units -->
+                <div class="flex-1 min-w-0">
+                    <label for="output-unit" class="block text-sm font-medium text-gray-300 mb-1">Units</label>
+                    <select id="output-unit" 
+                            class="w-full bg-gray-700 border border-gray-600 rounded-md p-2 text-white focus:ring-2 focus:ring-blue-500 focus:border-blue-500">
+                        <option value="in" selected>Inches (in)</option>
+                        <option value="cm">Centimeters (cm)</option>
+                        <option value="mm">Millimeters (mm)</option>
+                    </select>
+                </div>
+                <!-- NEW: Image Spacing -->
+                <div class="flex-1 min-w-0">
+                    <label for="output-spacing" class="block text-sm font-medium text-gray-300 mb-1">Image Spacing (mm)</label>
+                    <input type="number" id="output-spacing" value="5" min="0"
+                           class="w-full bg-gray-700 border border-gray-600 rounded-md p-2 text-white focus:ring-2 focus:ring-blue-500 focus:border-blue-500">
+                </div>
+            </div>
+        </fieldset>
+        
+        <!-- NEW: Step 3: Optional Label -->
+        <fieldset class="border border-gray-700 rounded-lg p-4">
+            <legend class="text-lg font-medium text-blue-300 px-2">3. Optional Label</legend>
+            <label for="output-label" class="block text-sm font-medium text-gray-300 mb-1">Text to print with each image</label>
+            <input type="text" id="output-label" placeholder="e.g., Emergency Contact"
+                   class="w-full bg-gray-700 border border-gray-600 rounded-md p-2 text-white focus:ring-2 focus:ring-blue-500 focus:border-blue-500">
+        </fieldset>
+        
+        <!-- NEW: Smart Tiling Info Display -->
+        <div id="tiling-info" class="text-center bg-gray-900/50 rounded-md p-3 -mt-2 -mb-2">
+            <p id="tiling-display" class="text-sm text-gray-400">
+                Upload an image and select your settings to see how many fit.
+            </p>
+        </div>
+
+        <!-- Step 4: Set Quantity (Renumbered) -->
+        <fieldset class="border border-gray-700 rounded-lg p-4">
+            <legend class="text-lg font-medium text-blue-300 px-2">4. Set Quantity</legend>
+            <label for="output-copies" class="block text-sm font-medium text-gray-300 mb-1">Copies to Print (auto-flow)</label>
+            <input type="number" id="output-copies" value="1" min="1"
+                   class="w-full bg-gray-700 border border-gray-600 rounded-md p-2 text-white focus:ring-2 focus:ring-blue-500 focus:border-blue-500">
+        </fieldset>
+
+        <!-- Step 5: Select Paper Size (Renumbered) -->
+        <fieldset class="border border-gray-700 rounded-lg p-4">
+            <legend class="text-lg font-medium text-blue-300 px-2">5. Select Paper Size</legend>
+            <select id="paper-size" 
+                    class="w-full bg-gray-700 border border-gray-600 rounded-md p-2 text-white focus:ring-2 focus:ring-blue-500 focus:border-blue-500">
+                <optgroup label="ISO 'A' Sizes">
+                    <option value="A4" selected>A4 (210 x 297 mm)</option>
+                    <option value="A3">A3 (297 x 420 mm)</option>
+                    <option value="A5">A5 (148 x 210 mm)</option>
+                    <option value="A6">A6 (105 x 148 mm)</option>
+                </optgroup>
+                <optgroup label="US Sizes">
+                    <option value="Letter">US Letter (8.5 x 11 in)</option>
+                    <option value="Legal">US Legal (8.5 x 14 in)</option>
+                    <option value="Tabloid">Tabloid (11 x 17 in)</option>
+                </optgroup>
+                <optgroup label="Photo Sizes">
+                    <option value="4in 6in">4" x 6" Photo</option>
+                    <option value="5in 7in">5" x 7" Photo</option>
+                    <option value="8in 10in">8" x 10" Photo</option>
+                </optgroup>
+                <optgroup label="Other">
+                    <option value="B5">JIS B5 (182 x 257 mm)</option>
+                </optgroup>
+            </select>
+        </fieldset>
+
+        <!-- Step 6: Print Button (Renumbered) -->
+        <button id="print-button" disabled 
+                class="w-full text-lg font-bold text-white bg-blue-600 py-3 rounded-md
+                       transition-all duration-200 ease-in-out
+                       hover:bg-blue-700
+                       focus:outline-none focus:ring-4 focus:ring-blue-800
+                       disabled:bg-gray-600 disabled:text-gray-400 disabled:cursor-not-allowed">
+            Select an Image to Print
+        </button>
+    </main>
+
+    <!-- 
+      2. The Print Area 
+      This is now an *empty* container.
+      The JavaScript will create and add all the
+      image elements here before printing.
+    -->
+    <div id="print-area" class="hidden">
+        <!-- Images will be dynamically added here by JS -->
+    </div>
+
+    <!-- 3. The JavaScript Logic -->
+    <script>
+        // === GET ALL ELEMENTS ===
+        const imageLoader = document.getElementById('image-loader');
+        const imageSource = document.getElementById('image-source'); 
+        const printButton = document.getElementById('print-button');
+        const printArea = document.getElementById('print-area'); // The container
+
+        const widthInput = document.getElementById('output-width');
+        const heightInput = document.getElementById('output-height');
+        const unitInput = document.getElementById('output-unit');
+        const spacingInput = document.getElementById('output-spacing'); // NEW
+        const labelInput = document.getElementById('output-label');     // NEW
+        const copiesInput = document.getElementById('output-copies');
+        const paperInput = document.getElementById('paper-size');
+        const tilingDisplay = document.getElementById('tiling-display'); // NEW
+
+        let pageStyleElement = null;
+        let isImageLoaded = false;
+
+        // === NEW: CONSTANTS FOR SMART TILING ===
+        const PAGE_PADDING_MM = 20; // 10mm page padding on each side (10mm * 2) - Reverted to this
+        const LABEL_HEIGHT_MM = 7; // Estimated height of the label + its margin
+        const MM_PER_INCH = 25.4;
+        const MM_PER_CM = 10;
+        
+        // Dimensions [width, height] in MM
+        const PAPER_SIZES_MM = {
+            'A4': [210, 297],
+            'A3': [297, 420],
+            'A5': [148, 210],
+            'A6': [105, 148],
+            'Letter': [215.9, 279.4],
+            'Legal': [215.9, 355.6],
+            'Tabloid': [279.4, 431.8],
+            '4in 6in': [101.6, 152.4],
+            '5in 7in': [127, 177.8],
+            '8in 10in': [203.2, 254],
+            'B5': [182, 257]
+        };
+
+        // === NEW: HELPER FUNCTIONS ===
+        
+        /** Converts a value from any unit to millimeters */
+        function convertToMm(value, unit) {
+            if (unit === 'in') {
+                return value * MM_PER_INCH;
+            } else if (unit === 'cm') {
+                return value * MM_PER_CM;
+            }
+            return value; // Already in mm
+        }
+
+        /** Updates the "Smart Tiling" info text */
+        function updateTilingInfo() {
+            if (!isImageLoaded) {
+                tilingDisplay.textContent = 'Upload an image to see fit calculations.';
+                return;
+            }
+
+            const width = parseFloat(widthInput.value) || 0;
+            const height = parseFloat(heightInput.value) || 0;
+            const unit = unitInput.value;
+            const spacing = parseFloat(spacingInput.value) || 0; // This is already in mm
+            const label = labelInput.value;
+            const paper = paperInput.value;
+
+            if (width <= 0 || height <= 0) {
+                tilingDisplay.textContent = 'Please set a valid width and height.';
+                return;
+            }
+
+            // 1. Get total item size in mm
+            const itemWidthMm = convertToMm(width, unit) + (spacing * 2);
+            let itemHeightMm = convertToMm(height, unit) + (spacing * 2);
+            if (label) {
+                itemHeightMm += LABEL_HEIGHT_MM; // Add space for the label
+            }
+
+            // 2. Get usable paper size in mm
+            const paperDims = PAPER_SIZES_MM[paper];
+            if (!paperDims) {
+                tilingDisplay.textContent = 'Error: Unknown paper size.';
+                return;
+            }
+            
+            const usableWidth = paperDims[0] - PAGE_PADDING_MM;
+            const usableHeight = paperDims[1] - PAGE_PADDING_MM;
+
+            // 3. Calculate fit
+            const cols = Math.floor(usableWidth / itemWidthMm);
+            const rows = Math.floor(usableHeight / itemHeightMm);
+            const totalFit = cols * rows;
+
+            if (totalFit > 0) {
+                tilingDisplay.textContent = `~ ${totalFit} item(s) will fit on one ${paper} page.`;
+            } else {
+                tilingDisplay.textContent = 'Item is too large to fit on this paper.';
+            }
+        }
+
+
+        // === EVENT LISTENERS ===
+
+        // --- Step 1: Handle Image Upload ---
+        imageLoader.addEventListener('change', (e) => {
+            const file = e.target.files[0];
+            if (file) {
+                const reader = new FileReader();
+                reader.onload = (event) => {
+                    // *** THIS WAS THE BUG. Corrected ..src to .src ***
+                    imageSource.src = event.target.result; 
+                    printButton.disabled = false;
+                    printButton.textContent = 'Generate & Print';
+                    isImageLoaded = true;
+                    updateTilingInfo(); // NEW: Update tiling on image load
+                };
+                reader.readAsDataURL(file);
+            }
+        });
+        
+        // NEW: Add listeners to all inputs to update tiling info
+        [widthInput, heightInput, unitInput, spacingInput, labelInput, paperInput].forEach(input => {
+            input.addEventListener('input', updateTilingInfo);
+        });
+
+        // --- Step 2: Handle Print Button Click (UPDATED LOGIC) ---
+        printButton.addEventListener('click', () => {
+            // 1. Get all the user's values
+            const width = widthInput.value;
+            const height = heightInput.value;
+            const unit = unitInput.value;
+            const spacing = spacingInput.value; // Already in mm
+            const label = labelInput.value.trim(); // NEW
+            const copies = parseInt(copiesInput.value, 10) || 1;
+            const imgSrc = imageSource.src;
+            const paper = paperInput.value.replace(' ', ' '); 
+
+            // Safety check
+            if (!imgSrc || !isImageLoaded) {
+                // A non-alert error
+                printButton.textContent = 'Error: Please upload an image first.';
+                setTimeout(() => { 
+                    printButton.textContent = 'Generate & Print';
+                }, 2000);
+                return;
+            }
+
+            // 2. Clear the print area
+            printArea.innerHTML = '';
+
+            // 3. Create and add all the new image elements
+            for (let i = 0; i < copies; i++) {
+                // NEW: Create a container for label + image
+                const itemContainer = document.createElement('div');
+                itemContainer.className = 'print-item';
+                // Set the margin on the container itself
+                itemContainer.style.margin = `${spacing}mm`;
+
+                // NEW: Add label if it exists
+                if (label) {
+                    const labelEl = document.createElement('p');
+                    labelEl.className = 'print-label';
+                    labelEl.textContent = label;
+                    itemContainer.appendChild(labelEl);
+                }
+
+                // Create the image
+                const newImg = document.createElement('img');
+                newImg.src = imgSrc;
+                newImg.style.width = `${width}${unit}`;
+                newImg.style.height = `${height}${unit}`;
+                
+                // Add the image to the container
+                itemContainer.appendChild(newImg);
+                
+                // Add the container to the print area
+                printArea.appendChild(itemContainer);
+            }
+            
+            // 4. Create the dynamic @page CSS rule.
+            const cssRule = `@page { size: ${paper}; }`;
+
+            // 5. Add the CSS rule to the document's <head>
+            if (pageStyleElement) {
+                document.head.removeChild(pageStyleElement);
+            }
+            
+            pageStyleElement = document.createElement('style');
+            pageStyleElement.innerHTML = cssRule;
+            document.head.appendChild(pageStyleElement);
+
+            // 6. Call the browser's print dialog
+            window.print();
+        });
+    </script>
+</body>
+</html>
+
